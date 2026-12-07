@@ -2,7 +2,10 @@
 
 import { AdminContactEmail } from '@/emails/admin-contact-email';
 import { ConfirmationEmail } from '@/emails/confirmation-email';
-import { buildAdminEnvelope } from '@/lib/contact-admin-email';
+import {
+    buildAdminEnvelope,
+    routeAdminEmail,
+} from '@/lib/contact-admin-email';
 import {
     type ScreeningResult,
     screenContactSubmission,
@@ -32,9 +35,10 @@ const logDebug = (message: string, data?: unknown) => {
  *
  * Ordre : honeypot, validation, limitation de débit, tri des liens, envoi.
  * Seules les soumissions valides consomment le quota, car seules elles coûtent
- * des mails. Le tri ne bloque rien : un message suspect part au bureau
- * signalé et désamorcé, sans Reply-To ni confirmation, pour ne jamais perdre
- * une vraie demande. Le visiteur reçoit la même réponse dans les deux cas.
+ * des mails. Un message suspect part en quarantaine (`QUARANTINE_MAIL`),
+ * jamais au bureau : signalé et désamorcé, sans Reply-To ni confirmation. Une
+ * vraie demande mal classée y reste lisible et peut être transférée. Le
+ * visiteur reçoit la même réponse dans tous les cas.
  */
 export const sendEmail = async (
     payload: unknown
@@ -92,24 +96,36 @@ const deliver = async (
     const environment = emailConfig.getEnvironment();
     const config = emailConfig.getConfig(environment);
     const envelope = buildAdminEnvelope(screening, formData.email);
+    const route = routeAdminEmail(screening, config);
 
     logDebug('Environnement détecté', environment);
     logDebug('Configuration email', {
         to: config.to,
         from: config.from,
         cc: config.cc,
+        quarantine: config.quarantine,
     });
 
+    if (!route) {
+        // Message suspect sans adresse de quarantaine : il ne part nulle part,
+        // surtout pas au bureau. Aucune donnée saisie dans cette ligne.
+        console.error(
+            '[contact] Message suspect retenu sans envoi : QUARANTINE_MAIL absente.'
+        );
+        return { status: 'success' };
+    }
+
     try {
-        // 1. Mail à l'admin (avec CC si configuré). Message suspect : objet
-        // signalé, liens désamorcés, pas de Reply-To.
+        // 1. Mail au bureau (avec CC si configuré), ou à la seule quarantaine
+        // si le message est suspect : objet signalé, liens désamorcés, pas de
+        // Reply-To.
         const adminResult = await sendEmailWithNodemailer({
             html: await render(AdminContactEmail({ ...formData, screening })),
             subject: envelope.subject,
             from: config.from,
-            to: config.to,
+            to: route.to,
             replyTo: envelope.replyTo,
-            cc: config.cc,
+            cc: route.cc,
         });
 
         if (!adminResult.success) {

@@ -1,6 +1,7 @@
 # Service d'envoi d'emails
 
-Ce service gère l'envoi d'emails via Nodemailer avec le serveur SMTP Gandi.
+Ce service gère l'envoi d'emails via Nodemailer, par un relais SMTP (Resend) ou,
+à défaut, par la boîte SMTP de Gandi.
 
 Le système envoie automatiquement **deux emails** :
 1. **Email à l'administrateur** : Contient toutes les informations du formulaire de contact
@@ -12,8 +13,15 @@ Le système envoie automatiquement **deux emails** :
 
 #### Pour tous les environnements
 
-- `SERVER_MAIL` : Adresse email complète du serveur (requis)
-- `SERVER_MAIL_PASSWORD` : Mot de passe de l'email serveur (requis)
+- `SERVER_MAIL` : adresse d'expédition des mails en production (requis)
+- `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` : relais SMTP. Pour Resend :
+  `smtp.resend.com`, `resend`, et une clé API limitée à l'envoi sur le domaine.
+  Les trois ensemble, sinon le relais est ignoré et un avertissement
+  `[contact]` nomme celle qui manque.
+- `SMTP_PORT` : port du relais (optionnel, défaut `465`, TLS dès la connexion).
+  Sur un autre port, STARTTLS est obligatoire.
+- `SERVER_MAIL_PASSWORD` : mot de passe de la boîte Gandi `SERVER_MAIL`. Sert
+  seulement quand aucun relais n'est configuré.
 
 #### Pour le développement
 
@@ -24,6 +32,10 @@ Le système envoie automatiquement **deux emails** :
 
 - `ADMIN_MAIL` : Adresse email de l'administrateur principal (optionnel, défaut: `thobena.yann@orange.fr`)
 - `ADMIN_MAIL_CC` : Adresse email en copie pour la production (optionnel)
+- `QUARANTINE_MAIL` : seule adresse qui reçoit les messages suspects. Elle ne
+  doit renvoyer ni vers le bureau ni vers sa redirection. Sans elle, les
+  messages suspects sont retenus sans envoi et une erreur `[contact]` apparaît
+  dans les logs. Hors production, la quarantaine est `DEV_TEST_EMAIL`.
 
 #### Limitation de débit (Production et Preview)
 
@@ -41,13 +53,14 @@ la limitation est ignorée.
 
 - `email.types.ts` : Types TypeScript pour les emails et la réponse de la server action
 - `email-config.ts` : Configuration des emails selon l'environnement
-- `email-transport.ts` : Implémentation du transporteur Nodemailer (Gandi SMTP)
+- `email-transport.ts` : Implémentation du transporteur Nodemailer
+- `smtp-settings.ts` : Choix du serveur SMTP (relais ou boîte Gandi), fonction pure testée
 - `contact-rate-limit.ts` : Limitation de débit par IP hachée (pare-feu Vercel)
 - `send-email.ts` : Server action du formulaire (validation, limitation, envoi des deux emails)
 - `../lib/validation/contact.ts` : Schéma zod du formulaire, normalisation des caractères invisibles et détection du champ piège
 - `../lib/contact-screening.ts` : Tri des liens (message `clean` ou `suspect`), porté d'Hexoprint
 - `../lib/safe-text.ts` : Désamorçage des liens dans le mail admin (`hxxps://piege[.]online`)
-- `../lib/contact-admin-email.ts` : Objet, Reply-To et confirmation selon le tri
+- `../lib/contact-admin-email.ts` : Objet, Reply-To, confirmation et destinataire (bureau ou quarantaine) selon le tri
 
 ## Templates React Email
 
@@ -83,10 +96,15 @@ POST public, appelable sans passer par le formulaire.
 
 ## Configuration SMTP
 
-Le service utilise la configuration suivante pour Gandi :
-- **Host** : `mail.gandi.net`
-- **Port** : `465`
-- **Secure** : `true` (SSL)
+| Source | Hôte | Port | Identifiant |
+|---|---|---|---|
+| Relais Resend (`SMTP_*` posées) | `smtp.resend.com` | `465`, TLS | `resend` et une clé API |
+| Boîte Gandi (sans relais) | `mail.gandi.net` | `465`, TLS | `SERVER_MAIL` et son mot de passe |
+
+Avec Resend, le domaine doit être vérifié chez Resend : DKIM `resend._domainkey`,
+plus MX et SPF sur `send.jkd-selfdefense31.fr` (domaine d'enveloppe). La
+réception par Resend (MX à la racine) reste **désactivée** : elle détournerait le
+courrier de `contact@`.
 
 ## Fonctionnement
 
@@ -102,12 +120,16 @@ Le service utilise la configuration suivante pour Gandi :
      part dans les logs, au niveau `warn` si le message est suspect
    - Génère l'email admin. Tout lien saisi hors du site y est désamorcé
      (`hxxps://piege[.]online`), aucune messagerie ne peut le rendre cliquable
-   - Envoie cet email à `ADMIN_MAIL` (ou `DEV_TEST_EMAIL` en développement)
-   - Si `ADMIN_MAIL_CC` (ou `DEV_TEST_EMAIL_CC`) est configuré, l'email est aussi envoyé en copie
-   - Message suspect : objet `[À VÉRIFIER] Message signalé sur le site ...`,
-     différent après le préfixe pour que Gmail ne le range pas avec les messages
-     propres, bandeau d'avertissement, tous les liens désamorcés, pas de Reply-To,
-     et **aucune confirmation** envoyée
+   - Message propre : envoie cet email à `ADMIN_MAIL` (ou `DEV_TEST_EMAIL` en
+     développement), et en copie à `ADMIN_MAIL_CC` (ou `DEV_TEST_EMAIL_CC`) si
+     elle est configurée
+   - Message suspect : **quarantaine**. L'email part à la seule
+     `QUARANTINE_MAIL`, jamais au bureau ni en copie. Objet
+     `[À VÉRIFIER] Message signalé sur le site ...`, différent après le préfixe
+     pour que Gmail ne le range pas avec les messages propres, bandeau qui
+     précise que le bureau ne l'a pas reçu, tous les liens désamorcés, pas de
+     Reply-To, et **aucune confirmation** envoyée. Une vraie demande mal classée
+     se transfère au bureau à la main. Sans `QUARANTINE_MAIL`, rien ne part
    - Message propre : génère et envoie l'email de confirmation à l'adresse de l'utilisateur
 
    Le visiteur reçoit la même réponse dans les deux cas : rien ne lui apprend
