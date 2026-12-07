@@ -10,6 +10,8 @@ export type EmailConfig = {
     from: string;
     to: string;
     cc?: string;
+    /** Seule adresse qui reçoit les messages suspects. Absente : ils sont retenus. */
+    quarantine?: string;
 };
 
 export type EmailEnvironment = 'development' | 'production';

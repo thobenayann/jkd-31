@@ -3,6 +3,7 @@ import {
     ADMIN_SUBJECT,
     buildAdminEnvelope,
     reasonLabels,
+    routeAdminEmail,
 } from './contact-admin-email';
 
 describe('buildAdminEnvelope', () => {
@@ -41,6 +42,61 @@ describe('buildAdminEnvelope', () => {
             expect(envelope.sendConfirmation).toBe(false);
             expect(envelope.replyTo).toBeUndefined();
         }
+    });
+});
+
+describe('routeAdminEmail', () => {
+    const recipients = {
+        to: 'bureau@exemple.fr',
+        cc: 'copie@exemple.fr',
+        quarantine: 'quarantaine@exemple.fr',
+    };
+
+    it('envoie un message propre au bureau, avec la copie', () => {
+        expect(routeAdminEmail({ verdict: 'clean' }, recipients)).toEqual({
+            to: 'bureau@exemple.fr',
+            cc: 'copie@exemple.fr',
+        });
+    });
+
+    it('envoie un message suspect à la seule quarantaine, sans copie', () => {
+        // Campagne de décembre 2026 : les messages signalés arrivaient quand
+        // même chez le bureau. Ils ne doivent plus quitter la quarantaine.
+        expect(routeAdminEmail({ verdict: 'suspect' }, recipients)).toEqual({
+            to: 'quarantaine@exemple.fr',
+            cc: undefined,
+        });
+    });
+
+    it('retient un message suspect quand aucune quarantaine n’est configurée', () => {
+        for (const quarantine of [undefined, '', '   ']) {
+            expect(routeAdminEmail({ verdict: 'suspect' }, { ...recipients, quarantine })).toBeNull();
+        }
+    });
+
+    it('traite un verdict absent ou inattendu comme suspect', () => {
+        for (const screening of [undefined, { verdict: 'inconnu' }] as const) {
+            const route = routeAdminEmail(
+                screening as Parameters<typeof routeAdminEmail>[0],
+                recipients
+            );
+            expect(route).toEqual({ to: 'quarantaine@exemple.fr', cc: undefined });
+        }
+    });
+
+    it('n’adresse jamais un message suspect au bureau ni à la copie', () => {
+        for (const quarantine of ['quarantaine@exemple.fr', undefined]) {
+            const route = routeAdminEmail({ verdict: 'suspect' }, { ...recipients, quarantine });
+            expect(route?.to).not.toBe(recipients.to);
+            expect(route?.cc).toBeUndefined();
+        }
+    });
+
+    it('ignore une copie vide pour un message propre', () => {
+        expect(routeAdminEmail({ verdict: 'clean' }, { ...recipients, cc: '' })).toEqual({
+            to: 'bureau@exemple.fr',
+            cc: undefined,
+        });
     });
 });
 

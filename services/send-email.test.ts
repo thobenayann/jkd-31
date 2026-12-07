@@ -19,6 +19,8 @@ vi.mock('./contact-rate-limit', () => ({ checkContactRateLimit: vi.fn() }));
 const rateLimit = vi.mocked(checkContactRateLimit);
 
 const ADMIN = 'bureau@jkd-selfdefense31.fr';
+const ADMIN_CC = 'copie@exemple.fr';
+const QUARANTINE = 'quarantaine@exemple.fr';
 
 const valid = {
     firstName: 'Jean',
@@ -29,7 +31,13 @@ const valid = {
     [HONEYPOT_FIELD]: '',
 };
 
-type SentMail = { to: string; replyTo?: string; subject: string; html: string };
+type SentMail = {
+    to: string;
+    cc?: string;
+    replyTo?: string;
+    subject: string;
+    html: string;
+};
 const sent = () => sendMail.mock.calls.map(([options]) => options as SentMail);
 
 describe('sendEmail (server action du formulaire de contact)', () => {
@@ -38,7 +46,8 @@ describe('sendEmail (server action du formulaire de contact)', () => {
         vi.stubEnv('SERVER_MAIL', 'contact@jkd-selfdefense31.fr');
         vi.stubEnv('SERVER_MAIL_PASSWORD', 'mot-de-passe-smtp');
         vi.stubEnv('ADMIN_MAIL', ADMIN);
-        vi.stubEnv('ADMIN_MAIL_CC', '');
+        vi.stubEnv('ADMIN_MAIL_CC', ADMIN_CC);
+        vi.stubEnv('QUARANTINE_MAIL', QUARANTINE);
         sendMail.mockReset();
         sendMail.mockResolvedValue({ messageId: '<id@gandi>' });
         rateLimit.mockReset();
@@ -59,6 +68,7 @@ describe('sendEmail (server action du formulaire de contact)', () => {
         const [admin, confirmation] = sent();
         expect(sent()).toHaveLength(2);
         expect(admin.to).toBe(ADMIN);
+        expect(admin.cc).toBe(ADMIN_CC);
         expect(admin.replyTo).toBe(valid.email);
         expect(confirmation.to).toBe(valid.email);
     });
@@ -179,12 +189,13 @@ describe('sendEmail (server action du formulaire de contact)', () => {
             expect(confirmation.to).toBe(valid.email);
         });
 
-        it('un message avec un lien inconnu arrive au bureau, signalé et sans lien', async () => {
+        it('un message avec un lien inconnu part en quarantaine, signalé et sans lien', async () => {
             await expect(sendEmail(PHISHING)).resolves.toEqual({ status: 'success' });
 
             const [admin] = sent();
             expect(sent()).toHaveLength(1);
-            expect(admin.to).toBe(ADMIN);
+            expect(admin.to).toBe(QUARANTINE);
+            expect(admin.cc).toBeUndefined();
             expect(admin.subject).toBe(
                 '[À VÉRIFIER] Message signalé sur le site jkd-selfdefense31.fr'
             );
@@ -255,6 +266,84 @@ describe('sendEmail (server action du formulaire de contact)', () => {
             await sendEmail(valid);
             const [line] = vi.mocked(console.info).mock.calls[0];
             expect(JSON.parse(line as string)).toMatchObject({ verdict: 'clean' });
+        });
+    });
+
+    describe('quarantaine des messages suspects (campagne de décembre 2026)', () => {
+        // Les trois formes de message signalé vues en production entre le
+        // 25 novembre et le 7 décembre 2026 : phishing, démarchage, et une
+        // vraie association qui renvoie vers son site.
+        const SUSPECTS = [
+            {
+                ...valid,
+                message:
+                    'Pourriez-vous préciser le tarif annuel, détaillé sur cette page : https://dropshare.online/fr/spo/jkd-selfdefense31',
+            },
+            {
+                ...valid,
+                message: 'Pour demander vos devis : https://caisse-tpe.fr/demande-de-devis/',
+            },
+            {
+                ...valid,
+                message: 'Pour rejoindre notre réseau de partenaires : https://association.exemple/partenaire/',
+            },
+        ];
+
+        it('aucun message suspect n’arrive au bureau, ni en destinataire ni en copie', async () => {
+            for (const suspect of SUSPECTS) {
+                sendMail.mockClear();
+                await expect(sendEmail(suspect)).resolves.toEqual({ status: 'success' });
+
+                expect(sent()).toHaveLength(1);
+                expect(sent()[0].to).toBe(QUARANTINE);
+                expect(sent()[0].cc).toBeUndefined();
+                for (const mail of sent()) {
+                    expect([mail.to, mail.cc]).not.toContain(ADMIN);
+                    expect([mail.to, mail.cc]).not.toContain(ADMIN_CC);
+                }
+            }
+        });
+
+        it('dit au lecteur que le message n’a pas été transmis au bureau', async () => {
+            await sendEmail(SUSPECTS[0]);
+            const { html } = sent()[0];
+            expect(html).toContain('mis en quarantaine');
+            expect(html).toContain('pas été transmis au bureau');
+        });
+
+        it('retient un message suspect sans adresse de quarantaine, sans rien envoyer', async () => {
+            vi.stubEnv('QUARANTINE_MAIL', '');
+
+            const result = await sendEmail(SUSPECTS[0]);
+
+            // Même réponse au visiteur, mais rien ne part, surtout pas au bureau.
+            expect(result).toEqual({ status: 'success' });
+            expect(sendMail).not.toHaveBeenCalled();
+            expect(console.error).toHaveBeenCalledTimes(1);
+            const [line] = vi.mocked(console.error).mock.calls[0];
+            expect(line).toContain('QUARANTINE_MAIL');
+            for (const value of [valid.email, valid.firstName, valid.lastName, valid.phoneNumber]) {
+                expect(line).not.toContain(value);
+            }
+        });
+
+        it('un message propre ne passe jamais par la quarantaine', async () => {
+            await sendEmail(valid);
+            for (const mail of sent()) {
+                expect([mail.to, mail.cc]).not.toContain(QUARANTINE);
+            }
+        });
+
+        it('hors production, la quarantaine est l’adresse de test', async () => {
+            vi.stubEnv('VERCEL_ENV', 'preview');
+            vi.stubEnv('DEV_TEST_EMAIL', 'test@exemple.fr');
+            vi.stubEnv('DEV_TEST_EMAIL_CC', 'test-copie@exemple.fr');
+
+            await sendEmail(SUSPECTS[0]);
+
+            expect(sent()).toHaveLength(1);
+            expect(sent()[0].to).toBe('test@exemple.fr');
+            expect(sent()[0].cc).toBeUndefined();
         });
     });
 

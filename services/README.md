@@ -24,6 +24,10 @@ Le système envoie automatiquement **deux emails** :
 
 - `ADMIN_MAIL` : Adresse email de l'administrateur principal (optionnel, défaut: `thobena.yann@orange.fr`)
 - `ADMIN_MAIL_CC` : Adresse email en copie pour la production (optionnel)
+- `QUARANTINE_MAIL` : seule adresse qui reçoit les messages suspects. Elle ne
+  doit renvoyer ni vers le bureau ni vers sa redirection. Sans elle, les
+  messages suspects sont retenus sans envoi et une erreur `[contact]` apparaît
+  dans les logs. Hors production, la quarantaine est `DEV_TEST_EMAIL`.
 
 #### Limitation de débit (Production et Preview)
 
@@ -47,7 +51,7 @@ la limitation est ignorée.
 - `../lib/validation/contact.ts` : Schéma zod du formulaire, normalisation des caractères invisibles et détection du champ piège
 - `../lib/contact-screening.ts` : Tri des liens (message `clean` ou `suspect`), porté d'Hexoprint
 - `../lib/safe-text.ts` : Désamorçage des liens dans le mail admin (`hxxps://piege[.]online`)
-- `../lib/contact-admin-email.ts` : Objet, Reply-To et confirmation selon le tri
+- `../lib/contact-admin-email.ts` : Objet, Reply-To, confirmation et destinataire (bureau ou quarantaine) selon le tri
 
 ## Templates React Email
 
@@ -102,12 +106,16 @@ Le service utilise la configuration suivante pour Gandi :
      part dans les logs, au niveau `warn` si le message est suspect
    - Génère l'email admin. Tout lien saisi hors du site y est désamorcé
      (`hxxps://piege[.]online`), aucune messagerie ne peut le rendre cliquable
-   - Envoie cet email à `ADMIN_MAIL` (ou `DEV_TEST_EMAIL` en développement)
-   - Si `ADMIN_MAIL_CC` (ou `DEV_TEST_EMAIL_CC`) est configuré, l'email est aussi envoyé en copie
-   - Message suspect : objet `[À VÉRIFIER] Message signalé sur le site ...`,
-     différent après le préfixe pour que Gmail ne le range pas avec les messages
-     propres, bandeau d'avertissement, tous les liens désamorcés, pas de Reply-To,
-     et **aucune confirmation** envoyée
+   - Message propre : envoie cet email à `ADMIN_MAIL` (ou `DEV_TEST_EMAIL` en
+     développement), et en copie à `ADMIN_MAIL_CC` (ou `DEV_TEST_EMAIL_CC`) si
+     elle est configurée
+   - Message suspect : **quarantaine**. L'email part à la seule
+     `QUARANTINE_MAIL`, jamais au bureau ni en copie. Objet
+     `[À VÉRIFIER] Message signalé sur le site ...`, différent après le préfixe
+     pour que Gmail ne le range pas avec les messages propres, bandeau qui
+     précise que le bureau ne l'a pas reçu, tous les liens désamorcés, pas de
+     Reply-To, et **aucune confirmation** envoyée. Une vraie demande mal classée
+     se transfère au bureau à la main. Sans `QUARANTINE_MAIL`, rien ne part
    - Message propre : génère et envoie l'email de confirmation à l'adresse de l'utilisateur
 
    Le visiteur reçoit la même réponse dans les deux cas : rien ne lui apprend
