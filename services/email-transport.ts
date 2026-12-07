@@ -7,6 +7,7 @@ import path from 'path';
 import { readFileSync } from 'fs';
 import { EMAIL_LOGO_CID } from '@/emails/email-constants';
 import type { EmailResult } from './email.types';
+import { resolveSmtpSettings } from './smtp-settings';
 
 type EmailContent = {
     html: string;
@@ -18,25 +19,21 @@ type EmailContent = {
     attachments?: NodemailerAttachment[];
 };
 
+/**
+ * Relais SMTP (Resend) si `SMTP_HOST`, `SMTP_USER` et `SMTP_PASSWORD` sont
+ * posées, sinon la boîte Gandi `SERVER_MAIL`. Voir `smtp-settings.ts`.
+ */
 const createNodemailerTransport = () => {
-    const serverMail = process.env.SERVER_MAIL;
-    const serverMailPassword = process.env.SERVER_MAIL_PASSWORD;
+    const { settings, missing } = resolveSmtpSettings(process.env);
 
-    if (!serverMail || !serverMailPassword) {
-        throw new Error(
-            'SERVER_MAIL and SERVER_MAIL_PASSWORD must be set'
+    if (missing.length > 0) {
+        // Noms des variables seulement, jamais leurs valeurs.
+        console.warn(
+            `[contact] Relais SMTP incomplet (absente : ${missing.join(', ')}). Envoi par la boîte Gandi.`
         );
     }
 
-    return nodemailer.createTransport({
-        host: 'mail.gandi.net',
-        port: 465,
-        secure: true,
-        auth: {
-            user: serverMail,
-            pass: serverMailPassword,
-        },
-    });
+    return nodemailer.createTransport(settings);
 };
 
 const getLogoAttachment = (): NodemailerAttachment | null => {

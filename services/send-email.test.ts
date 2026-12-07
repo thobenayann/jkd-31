@@ -4,10 +4,11 @@ import { checkContactRateLimit } from './contact-rate-limit';
 import { sendEmail } from './send-email';
 
 // Nodemailer est simulé : aucun mail ne part, on inspecte ce qui aurait été envoyé.
-const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
-vi.mock('nodemailer', () => ({
-    default: { createTransport: vi.fn(() => ({ sendMail })) },
-}));
+const { sendMail, createTransport } = vi.hoisted(() => {
+    const sendMail = vi.fn();
+    return { sendMail, createTransport: vi.fn(() => ({ sendMail })) };
+});
+vi.mock('nodemailer', () => ({ default: { createTransport } }));
 
 const REQUEST_HEADERS = new Headers({
     host: 'www.jkd-selfdefense31.fr',
@@ -48,6 +49,12 @@ describe('sendEmail (server action du formulaire de contact)', () => {
         vi.stubEnv('ADMIN_MAIL', ADMIN);
         vi.stubEnv('ADMIN_MAIL_CC', ADMIN_CC);
         vi.stubEnv('QUARANTINE_MAIL', QUARANTINE);
+        // Pas de relais par défaut : la boîte Gandi, comme avant la bascule.
+        vi.stubEnv('SMTP_HOST', '');
+        vi.stubEnv('SMTP_PORT', '');
+        vi.stubEnv('SMTP_USER', '');
+        vi.stubEnv('SMTP_PASSWORD', '');
+        createTransport.mockClear();
         sendMail.mockReset();
         sendMail.mockResolvedValue({ messageId: '<id@gandi>' });
         rateLimit.mockReset();
@@ -344,6 +351,48 @@ describe('sendEmail (server action du formulaire de contact)', () => {
             expect(sent()).toHaveLength(1);
             expect(sent()[0].to).toBe('test@exemple.fr');
             expect(sent()[0].cc).toBeUndefined();
+        });
+    });
+
+    describe('serveur d’envoi (bascule de Gandi vers Resend, décembre 2026)', () => {
+        it('passe par le relais SMTP quand il est configuré', async () => {
+            vi.stubEnv('SMTP_HOST', 'smtp.resend.com');
+            vi.stubEnv('SMTP_USER', 'resend');
+            vi.stubEnv('SMTP_PASSWORD', 're_cle_de_test');
+
+            await expect(sendEmail(valid)).resolves.toEqual({ status: 'success' });
+
+            expect(createTransport).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    host: 'smtp.resend.com',
+                    port: 465,
+                    secure: true,
+                    auth: { user: 'resend', pass: 're_cle_de_test' },
+                })
+            );
+            // L'expéditeur reste l'adresse du club.
+            expect(sendMail.mock.calls[0][0].from).toContain('<contact@jkd-selfdefense31.fr>');
+        });
+
+        it('garde la boîte Gandi sans relais', async () => {
+            await sendEmail(valid);
+            expect(createTransport).toHaveBeenCalledWith(
+                expect.objectContaining({ host: 'mail.gandi.net' })
+            );
+        });
+
+        it('signale un relais incomplet sans en exposer les valeurs, et envoie quand même', async () => {
+            vi.stubEnv('SMTP_HOST', 'smtp.resend.com');
+            vi.stubEnv('SMTP_USER', 'resend');
+
+            await expect(sendEmail(valid)).resolves.toEqual({ status: 'success' });
+
+            expect(createTransport).toHaveBeenCalledWith(
+                expect.objectContaining({ host: 'mail.gandi.net' })
+            );
+            const warnings = vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
+            expect(warnings.some((line) => line.includes('SMTP_PASSWORD'))).toBe(true);
+            expect(warnings.join('\n')).not.toMatch(/smtp\.resend\.com|mot-de-passe-smtp/);
         });
     });
 

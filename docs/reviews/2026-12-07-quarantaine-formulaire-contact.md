@@ -74,9 +74,54 @@ Tests ajoutés :
 sur accord de Yann. Elle doit exister avant le merge, sinon les messages suspects
 seraient retenus sans être envoyés nulle part.
 
+## Envoi par Resend
+
+### État des lieux
+
+La boîte SMTP de Gandi qui sert d'identifiant au formulaire coûte un abonnement
+annuel pour quelques dizaines de mails, et elle est vide : la réception de
+l'adresse du club passe par une redirection gratuite. Décision de Yann le
+7 décembre : ne pas la renouveler et envoyer par Resend, où le club a déjà un
+compte et un domaine.
+
+| Point | Constat |
+|---|---|
+| Domaine chez Resend | Présent, région `us-east-1`, statut « Failed » : ses enregistrements DNS avaient été supprimés le 13 novembre, Resend ne servant plus à l'époque. |
+| Code | Hôte `mail.gandi.net` écrit en dur dans `services/email-transport.ts`. |
+
+### Choix
+
+Garder nodemailer et passer par le SMTP de Resend plutôt que son SDK : l'envoi,
+le logo joint et les tests restent les mêmes, et changer de prestataire devient une
+affaire de configuration. Le domaine existant est gardé tel quel : le recréer en
+Europe aurait demandé de le supprimer, pour un gain faible puisque Resend reste une
+société américaine.
+
+### Réalisé
+
+| Où | Changement |
+|---|---|
+| `services/smtp-settings.ts` | Fonction pure : relais si `SMTP_HOST`, `SMTP_USER` et `SMTP_PASSWORD` sont posées, sinon la boîte Gandi. Relais incomplet : Gandi en attendant, et les noms des variables manquantes. Port 465 en TLS, STARTTLS imposé sur un autre port. Aucune valeur dans les erreurs. |
+| `services/email-transport.ts` | Utilise ce réglage, avertissement `[contact]` si le relais est incomplet. |
+| `services/README.md` | Variables du relais et enregistrements DNS de Resend. |
+| DNS Gandi | Recréés sur accord de Yann : `resend._domainkey` TXT (clé copiée depuis Resend, 218 caractères), `send` MX `10 feedback-smtp.us-east-1.amazonses.com.` avec point final, `send` TXT `v=spf1 include:amazonses.com ~all`. TTL 300. Le MX de la racine, celui de `contact@`, n'a pas changé. |
+| Resend | Vérification relancée. La réception par Resend (MX à la racine) reste désactivée. |
+| Vercel | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` en Production et sur toutes les branches Preview. |
+
+`SMTP_PASSWORD`, la clé API, est créée et posée par Yann lui-même : elle ne passe
+pas par un agent. Tant qu'elle manque, le site continue d'envoyer par Gandi.
+
+Tests ajoutés : 8 dans `services/smtp-settings.test.ts`, 3 dans
+`services/send-email.test.ts` (relais utilisé, Gandi sans relais, relais incomplet
+signalé sans valeur).
+
 ## Reste
 
 | Action | Qui | Où |
 |---|---|---|
+| Créer une clé API Resend limitée à l'envoi sur le domaine, la poser en `SMTP_PASSWORD` (Production et Preview) | Yann | Resend, Vercel |
+| Contrôler que Resend affiche le domaine « Verified » | Yann ou un agent | Resend |
+| Tester un envoi sur la preview de la PR, qui écrit à l'adresse de test et jamais au bureau : DKIM, SPF et DMARC `pass` | Yann ou un agent | Preview, boîte de test |
+| Après la bascule : supprimer la boîte Gandi vide plutôt que la laisser expirer, puis vérifier que la redirection de l'adresse du club existe toujours, et la recréer sinon | Yann | Gandi |
+| Retirer ensuite le repli sur Gandi dans `smtp-settings.ts` et `include:_mailcust.gandi.net` du SPF | Un agent | Code, DNS Gandi |
 | Au premier message suspect en production : vérifier que seule la quarantaine le reçoit | Yann | Boîte de quarantaine |
-| Basculer l'envoi du formulaire sur Resend, la boîte SMTP de Gandi ne sera pas renouvelée | Yann et un agent | Resend, DNS Gandi, Vercel |
