@@ -115,13 +115,59 @@ Tests ajoutés : 8 dans `services/smtp-settings.test.ts`, 3 dans
 `services/send-email.test.ts` (relais utilisé, Gandi sans relais, relais incomplet
 signalé sans valeur).
 
+### Accès à l'équipe Resend du club
+
+Le seul membre de l'équipe Resend du club était l'adresse du club. Resend demande
+un code de vérification avant de créer une clé ou d'inviter un membre, et l'envoie
+à cette adresse : le code partait donc chez le bureau par la redirection. Décision :
+inviter le compte Resend personnel de Yann en Admin. Resend accepte plusieurs
+équipes par compte, on passe de l'une à l'autre en haut à gauche.
+
+Déroulé du 7 décembre :
+
+| Étape | Constat |
+|---|---|
+| Redirection de l'adresse du club élargie à la Gmail de Yann, sur son accord | Environ deux minutes, le temps de recevoir le code. Le destinataire d'origine est resté en place, aucun mail perdu. Remise à l'identique ensuite, vérifiée dans l'interface Gandi. |
+| Première invitation | Envoyée à la forme sans point de l'adresse Gmail de Yann. Refusée à l'acceptation : Gmail ignore les points, Resend compare les adresses lettre à lettre, et le compte de Yann est enregistré avec le point. |
+| Compte relais | Créé par Yann avec la forme sans point. Il accepte l'invitation, puis invite le compte habituel de Yann. Aucun code demandé cette fois, et rien n'est passé par la redirection. |
+| Nettoyage | Compte relais retiré de l'équipe par Yann. |
+
+Résultat : l'équipe du club compte l'adresse du club et le compte habituel de Yann,
+tous deux Admin.
+
+À retenir : pour inviter une adresse Gmail dans Resend, reprendre l'adresse exacte
+du compte Resend, telle qu'elle s'affiche dans Settings, Team. Une forme équivalente
+pour Gmail ne suffit pas.
+
+### Clé API et test sur la preview
+
+Clé API créée par Yann (permission « Sending access », limitée au domaine) et posée
+par lui en `SMTP_PASSWORD`, type sensible, en Production et sur toutes les branches
+Preview. Preview de `develop` (commit `ef704f7`) redéployée pour la prendre :
+`jkd-31-mqxr24pkz-yann-pro.vercel.app`.
+
+Deux envois réels depuis le formulaire, l'adresse du visiteur et `DEV_TEST_EMAIL`
+étant la Gmail de Yann.
+
+| Contrôle | Message propre | Message avec `https://partagepro.online/fr/b2b/jkd31` |
+|---|---|---|
+| Réponse au visiteur | « Email envoyé avec succès! » | Identique |
+| Objet | `Nouveau message provenant du site jkd-selfdefense31.fr` | `[À VÉRIFIER] Message signalé sur le site jkd-selfdefense31.fr` |
+| Destinataire | Boîte de test seule | Boîte de test seule (la quarantaine hors production) |
+| Bandeau | « Email de test » | « Email de test », puis le bandeau de quarantaine |
+| Confirmation au visiteur | Reçue | Aucune, tous dossiers compris |
+| Journal Resend de l'équipe du club | Mail admin et confirmation « Delivered » | « Delivered » |
+| SPF, DKIM, DMARC | `pass` | Non lu |
+
+La lecture des en-têtes par l'agent a été bloquée par l'outil navigateur. Yann les a
+lus lui-même dans la source du mail admin : SPF, DKIM et DMARC à `PASS`.
+
 ## Reste
 
 | Action | Qui | Où |
 |---|---|---|
-| Créer une clé API Resend limitée à l'envoi sur le domaine, la poser en `SMTP_PASSWORD` (Production et Preview) | Yann | Resend, Vercel |
-| Contrôler que Resend affiche le domaine « Verified » | Yann ou un agent | Resend |
-| Tester un envoi sur la preview de la PR, qui écrit à l'adresse de test et jamais au bureau : DKIM, SPF et DMARC `pass` | Yann ou un agent | Preview, boîte de test |
+| Merger la PR #39 avant le 9 décembre 2026 : d'ici là, la production envoie encore par la boîte Gandi, qui expire ce jour-là | Yann | GitHub |
+| Supprimer le compte Resend relais | Yann | Resend |
 | Après la bascule : supprimer la boîte Gandi vide plutôt que la laisser expirer, puis vérifier que la redirection de l'adresse du club existe toujours, et la recréer sinon | Yann | Gandi |
 | Retirer ensuite le repli sur Gandi dans `smtp-settings.ts` et `include:_mailcust.gandi.net` du SPF | Un agent | Code, DNS Gandi |
 | Au premier message suspect en production : vérifier que seule la quarantaine le reçoit | Yann | Boîte de quarantaine |
