@@ -6,6 +6,7 @@ import {
     buildAdminEnvelope,
     routeAdminEmail,
 } from '@/lib/contact-admin-email';
+import { findBlockedEmailDomain, toBlockedLog } from '@/lib/contact-blocklist';
 import {
     type ScreeningResult,
     screenContactSubmission,
@@ -33,9 +34,11 @@ const logDebug = (message: string, data?: unknown) => {
  * Next.js l'expose comme un point d'entrée POST public : le payload est
  * `unknown` tant que `parseContactSubmission` ne l'a pas validé.
  *
- * Ordre : honeypot, validation, limitation de débit, tri des liens, envoi.
- * Seules les soumissions valides consomment le quota, car seules elles coûtent
- * des mails. Un message suspect part en quarantaine (`QUARANTINE_MAIL`),
+ * Ordre : honeypot, validation, liste noire, limitation de débit, tri des
+ * liens, envoi. Seules les soumissions qui peuvent partir consomment le quota,
+ * car seules elles coûtent des mails. Une adresse de la liste noire
+ * (`lib/contact-blocklist.ts`) est jetée sans aucun envoi, avec le même faux
+ * succès que le champ piège. Un message suspect part en quarantaine (`QUARANTINE_MAIL`),
  * jamais au bureau : signalé et désamorcé, sans Reply-To ni confirmation. Une
  * vraie demande mal classée y reste lisible et peut être transférée. Le
  * visiteur reçoit la même réponse dans tous les cas.
@@ -53,6 +56,14 @@ export const sendEmail = async (
 
     if (submission.kind === 'invalid') {
         return { status: 'invalid', fieldErrors: submission.fieldErrors };
+    }
+
+    const blockedDomain = findBlockedEmailDomain(submission.data.email);
+    if (blockedDomain) {
+        // Faux succès, comme pour le champ piège : rien ne part, pas même en
+        // quarantaine. La trace ne garde que la règle appliquée.
+        console.warn(JSON.stringify(toBlockedLog(blockedDomain)));
+        return { status: 'success' };
     }
 
     const rateLimit = await checkContactRateLimit(
