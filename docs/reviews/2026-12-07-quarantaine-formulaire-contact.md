@@ -260,6 +260,23 @@ tests de comportement nouveau échouaient avant le correctif.
 Vérifications : `pnpm test` 18 fichiers, 271 tests verts. `tsc` 0 erreur, ESLint
 0 problème sur les fichiers modifiés. `pnpm build` : build de production réussi.
 
+### Mise en production
+
+PR #40 mergée sur `main` le 8 décembre à 8 h 21, sur demande de Yann (commit de
+merge `1c34d76`).
+
+| Contrôle | Résultat |
+|---|---|
+| GitGuardian sur la PR | Passe. Les tests du relais n'ont plus d'identifiant réaliste. |
+| Preview de `develop` | Build prêt avant le merge |
+| Déploiement de production | Prêt, et c'est lui que sert le domaine canonique |
+| `/` et `/contact` en production | 200 |
+
+Pas vérifié : un message réellement banni en production. Aucun envoi de test
+n'a été fait : si la règle ne jouait pas, le message partirait au bureau. La prochaine
+vague laissera dans les logs Vercel une ligne `contact_screening` au verdict
+`blocked`, et rien dans la boîte de quarantaine.
+
 ## Reste
 
 | Action | Qui | Où |
