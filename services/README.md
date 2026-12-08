@@ -58,6 +58,7 @@ la limitation est ignorée.
 - `contact-rate-limit.ts` : Limitation de débit par IP hachée (pare-feu Vercel)
 - `send-email.ts` : Server action du formulaire (validation, limitation, envoi des deux emails)
 - `../lib/validation/contact.ts` : Schéma zod du formulaire, normalisation des caractères invisibles et détection du champ piège
+- `../lib/contact-blocklist.ts` : Liste noire des domaines d'adresse (phishing avéré et répété), message jeté sans envoi
 - `../lib/contact-screening.ts` : Tri des liens (message `clean` ou `suspect`), porté d'Hexoprint
 - `../lib/safe-text.ts` : Désamorçage des liens dans le mail admin (`hxxps://piege[.]online`)
 - `../lib/contact-admin-email.ts` : Objet, Reply-To, confirmation et destinataire (bureau ou quarantaine) selon le tri
@@ -111,6 +112,12 @@ courrier de `contact@`.
 1. Lorsqu'un formulaire est soumis, le système :
    - Ignore en silence la soumission si le champ piège est rempli
    - Valide et normalise le payload (une seule adresse, tailles bornées, aucun champ inattendu)
+   - Jette en silence un message dont l'adresse est sur la **liste noire**
+     (`BLOCKED_EMAIL_DOMAINS`, domaine et sous-domaines) : aucun envoi, ni au
+     bureau ni en quarantaine, même faux succès que le champ piège, et une
+     ligne `contact_screening` au verdict `blocked` qui ne nomme que la règle.
+     Pour une source de phishing avérée et répétée seulement : personne ne lit
+     ces messages
    - Vérifie la limite de débit, uniquement pour une soumission valide : l'IP
      d'abord (pleine, rien n'est envoyé), puis le destinataire (plein, seule la
      confirmation est supprimée, le bureau reçoit toujours la demande)

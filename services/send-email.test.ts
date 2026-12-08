@@ -354,20 +354,84 @@ describe('sendEmail (server action du formulaire de contact)', () => {
         });
     });
 
+    describe('liste noire (cinq vagues de phishing depuis `my.id`, nov.-déc. 2026)', () => {
+        // Forme exacte des messages reçus : même texte à chaque vague, seuls le
+        // nom, l'adresse et le domaine du lien changent.
+        const BANNED = {
+            ...valid,
+            firstName: 'Prenom',
+            lastName: 'Nom',
+            email: 'prenom.nom1234@lemail.my.id',
+            message:
+                'Pourriez-vous préciser le tarif annuel et les modalités d’un cours d’essai, détaillés sur cette page : https://drshare.online/fr/spo/jkd-selfdefense31',
+        };
+
+        it('n’envoie rien, ni au bureau ni en quarantaine', async () => {
+            await sendEmail(BANNED);
+            expect(sendMail).not.toHaveBeenCalled();
+        });
+
+        it('répond comme un envoi réussi, pour ne rien apprendre au robot', async () => {
+            await expect(sendEmail(BANNED)).resolves.toEqual({ status: 'success' });
+        });
+
+        it('ne consomme pas le quota de la limitation de débit', async () => {
+            await sendEmail(BANNED);
+            expect(rateLimit).not.toHaveBeenCalled();
+        });
+
+        it('laisse une trace sans aucune donnée saisie', async () => {
+            await sendEmail(BANNED);
+
+            const lines = vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
+            const trace = lines.find((line) => line.includes('"verdict":"blocked"'));
+            expect(trace).toBeDefined();
+            expect(JSON.parse(trace!)).toEqual({
+                event: 'contact_screening',
+                verdict: 'blocked',
+                reasons: ['email_domain_blocked'],
+                blockedDomain: 'my.id',
+            });
+
+            const logged = [
+                ...lines,
+                ...vi.mocked(console.info).mock.calls.map(([line]) => String(line)),
+                ...vi.mocked(console.error).mock.calls.map(([line]) => String(line)),
+            ].join('\n');
+            for (const value of ['prenom.nom1234', 'lemail', 'Prenom', 'drshare']) {
+                expect(logged).not.toContain(value);
+            }
+        });
+
+        it('laisse le même message partir en quarantaine depuis une autre adresse', async () => {
+            // Le jour où ils changent de fournisseur d'adresse, le lien suffit
+            // encore à les écarter du bureau.
+            await sendEmail({ ...BANNED, email: 'prenom.nom1234@exemple.fr' });
+            expect(sent()).toHaveLength(1);
+            expect(sent()[0].to).toBe(QUARANTINE);
+        });
+    });
+
     describe('serveur d’envoi (bascule de Gandi vers Resend, décembre 2026)', () => {
+        // Relais factice, mêmes raisons que dans smtp-settings.test.ts : hôte en
+        // `.test` et clé sans le format d'un vrai prestataire.
+        const RELAY_HOST = 'relais.exemple.test';
+        const RELAY_USER = 'utilisateur-relais';
+        const RELAY_KEY = 'cle-factice';
+
         it('passe par le relais SMTP quand il est configuré', async () => {
-            vi.stubEnv('SMTP_HOST', 'smtp.resend.com');
-            vi.stubEnv('SMTP_USER', 'resend');
-            vi.stubEnv('SMTP_PASSWORD', 're_cle_de_test');
+            vi.stubEnv('SMTP_HOST', RELAY_HOST);
+            vi.stubEnv('SMTP_USER', RELAY_USER);
+            vi.stubEnv('SMTP_PASSWORD', RELAY_KEY);
 
             await expect(sendEmail(valid)).resolves.toEqual({ status: 'success' });
 
             expect(createTransport).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    host: 'smtp.resend.com',
+                    host: RELAY_HOST,
                     port: 465,
                     secure: true,
-                    auth: { user: 'resend', pass: 're_cle_de_test' },
+                    auth: { user: RELAY_USER, pass: RELAY_KEY },
                 })
             );
             // L'expéditeur reste l'adresse du club.
@@ -382,8 +446,8 @@ describe('sendEmail (server action du formulaire de contact)', () => {
         });
 
         it('signale un relais incomplet sans en exposer les valeurs, et envoie quand même', async () => {
-            vi.stubEnv('SMTP_HOST', 'smtp.resend.com');
-            vi.stubEnv('SMTP_USER', 'resend');
+            vi.stubEnv('SMTP_HOST', RELAY_HOST);
+            vi.stubEnv('SMTP_USER', RELAY_USER);
 
             await expect(sendEmail(valid)).resolves.toEqual({ status: 'success' });
 
@@ -392,7 +456,10 @@ describe('sendEmail (server action du formulaire de contact)', () => {
             );
             const warnings = vi.mocked(console.warn).mock.calls.map(([line]) => String(line));
             expect(warnings.some((line) => line.includes('SMTP_PASSWORD'))).toBe(true);
-            expect(warnings.join('\n')).not.toMatch(/smtp\.resend\.com|mot-de-passe-smtp/);
+            const logged = warnings.join('\n');
+            for (const value of [RELAY_HOST, RELAY_USER, 'mot-de-passe-smtp']) {
+                expect(logged).not.toContain(value);
+            }
         });
     });
 
